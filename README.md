@@ -29,19 +29,19 @@ them; it does not vendor them.
 ├── corHttp  corBridge  corRest  corJsonld  corPlugin  corNgsild
 ├── corDB                                                      ← the in-process database (plugins)
 ├── corTools                                                   ← corRequest, corTestClient, corMongoDrop (github.com/SEAMWARE-cor)
-├── corDdsBridge  corModbusBridge  corMqttBridge               ← bridge plugins built by the umbrella
-├── corCkanBridge  corOpcuaBridge  corAasBridge                ← bridge plugins cloned, not built by the umbrella
+├── corDdsBridge  corModbusBridge  corMqttBridge  corCkanBridge  corAasBridge  ← bridge plugins built by the umbrella
+├── corOpcuaBridge                                             ← bridge plugin cloned, not built by the umbrella
 ├── corCep                                                      ← the rule engine; the umbrella builds its plugin, cep.so (github.com/SEAMWARE)
 ├── corTest                                                    ← test runner (github.com/SEAMWARE-cor)
 └── coraine                                                  ← the broker (links the above)
 ```
 
-Build order respects dependencies (`COR_DIRS` in the makefile: `corBase corLog corAlloc corArgs corHash corTree corJson corProm corHttp corBridge corRest corJsonld corPlugin corNgsild corDB corTools corDdsBridge corModbusBridge corMqttBridge`) -
+Build order respects dependencies (`COR_DIRS` in the makefile: `corBase corLog corAlloc corArgs corHash corTree corJson corProm corHttp corBridge corRest corJsonld corPlugin corNgsild corDB corTools corDdsBridge corModbusBridge corMqttBridge corCkanBridge corAasBridge`) -
 corBase first, since it needs nothing; then the log, allocator, command-line, hash, tree, JSON and metrics libraries; then
 corHttp, because corRest links it on a `COR_HTTP_SERVER=builtin` build; corDB after corNgsild (it is skipped, with the reason,
 where no coraine checkout sits beside it); corTools after the libraries, since its tools link the whole stack; the bridge
-plugins last - corDdsBridge is skipped, with the reason, where the DDS Enabler is not installed. corCkanBridge,
-corOpcuaBridge and corAasBridge are cloned by `bootstrap.sh` but not built here: coraine's `coraine-build` builds them when asked (`--bridges ckan`, `--bridges opcua`, `--bridges aas`).
+plugins last - corDdsBridge is skipped, with the reason, where the DDS Enabler is not installed. corOpcuaBridge
+is cloned by `bootstrap.sh` but not built here (it needs open62541): coraine's `coraine-build --bridges opcua` builds it.
 corCep is built last, and only its plugin: `make plugin-install` there puts `cep.so` (`coraine --bridges cep`) beside the
 bridges - it links no cor-lib, it uses coraine's, so it is built against this very checkout of them. Optional too: no
 clone, no plugin. It is SEAMWARE's (`bootstrap.sh`: `repo:host:ref:org`), not SEAMWARE-cor's.
@@ -73,9 +73,9 @@ Each library has its own README (linked below — the repo landing page renders 
 - [corDdsBridge](https://github.com/SEAMWARE-cor/corDdsBridge) — DDS (and ROS 2) bridge, `dds.so`
 - [corModbusBridge](https://github.com/SEAMWARE-cor/corModbusBridge) — Modbus bridge, `modbus.so`
 - [corMqttBridge](https://github.com/SEAMWARE-cor/corMqttBridge) — MQTT bridge, `mqtt.so`
-- [corCkanBridge](https://github.com/SEAMWARE-cor/corCkanBridge) — CKAN open-data bridge (not built by the umbrella)
+- [corCkanBridge](https://github.com/SEAMWARE-cor/corCkanBridge) — CKAN open-data bridge, `ckan.so`
 - [corOpcuaBridge](https://github.com/SEAMWARE-cor/corOpcuaBridge) — OPC UA bridge, open62541 (not built by the umbrella)
-- [corAasBridge](https://github.com/SEAMWARE-cor/corAasBridge) — Asset Administration Shell bridge, `aas.so`, OpenSSL; a prototype (not built by the umbrella)
+- [corAasBridge](https://github.com/SEAMWARE-cor/corAasBridge) — Asset Administration Shell bridge, `aas.so`, OpenSSL; a prototype
 
 **Tooling** (github.com/SEAMWARE-cor):
 
