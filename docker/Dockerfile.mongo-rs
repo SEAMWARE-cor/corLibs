@@ -1,4 +1,4 @@
-# Dockerfile.mongo-rs - mongo:8.2, started as a single-node REPLICA SET.
+# Dockerfile.mongo-rs - mongo:9.0, started as a single-node REPLICA SET.
 #
 # WHAT THIS IS: the stock upstream image with one thing changed - the command.
 # No packages, no configuration, no data. If it ever needs a second line of
@@ -16,7 +16,7 @@
 #
 # WHY IT CANNOT BE DONE IN THE WORKFLOW: a GitHub Actions `services:` block
 # passes docker-create OPTIONS but not a COMMAND, so `--replSet` cannot be
-# appended to mongo:8.2 from a workflow, and the job container has mongosh but
+# appended to mongo:9.0 from a workflow, and the job container has mongosh but
 # no mongod of its own to start instead. Two lines here, and every consumer
 # keeps using an ordinary service container.
 #
@@ -30,10 +30,12 @@
 # ONE MEMBER is the whole point. This is not a test of replication; it is the
 # smallest thing that has an oplog.
 #
-# mongo 8.2, not 8.0: 8.0 refuses to start on a Linux kernel 6.19 or newer
-# (SERVER-121912), and GitHub's runners have one since image 20261018.
+# mongo 9.0: the major release coraine recommends (supported until 2031-10). Not
+# 8.0: on a Linux kernel 6.19 or newer 8.0 crashes or refuses to start
+# (SERVER-121912, SERVER-136848), and GitHub's runners have one since image
+# 20261018. Not 8.2: a minor release, out of support since 2026-07-31.
 #
-FROM mongo:8.2
+FROM mongo:9.0
 
 #
 # The upstream entrypoint prepends `mongod` only when the command starts with a
