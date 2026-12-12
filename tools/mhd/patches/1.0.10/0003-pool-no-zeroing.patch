@@ -1,0 +1,106 @@
+mhd-pool-no-zeroing - free pool memory is not zeroed: not after a request, not on a free, not on a shrink
+
+After every request MHD_pool_reset() zeroes the whole connection pool ("technically not needed, but safer to zero
+out"), MHD_pool_deallocate() the block it frees (the unused tail of the read buffer, every request) and
+MHD_pool_reallocate() what a shrink or a move leaves behind. Nothing reads it as zero:
+
+- MHD_pool_allocate() and MHD_pool_try_alloc() never zeroed. Every caller writes what it reads: a request header
+  sets all its members, the response iovec and a cookie are memcpy'd, the Basic and Digest auth structures
+  memset themselves (gen_auth.c), the read and write buffers are read only below their offsets (read_buffer_offset,
+  write_buffer_append_offset), and the upgrade buffers keep their own sizes.
+- A pool of up to 32 KiB - MHD's default connection memory limit, and every smaller one - comes from malloc(): a
+  connection's first request already runs on whatever the heap held, often the pool of a closed connection.
+
+The ASan poisoning of freed memory (MHD_ASAN_POISON_ACTIVE) is kept: a read of a freed block still traps.
+On Windows the reset no longer decommits and recommits the pool's pages.
+
+Checked with free pool memory FILLED (0xA5) instead of zeroed - every freed block, every reset, and every new pool:
+libmicrohttpd's own `make check` 180 of 180, coraine's functional tests on libmicrohttpd 1013 of 1013.
+Without the patch: `make check` 180 of 180.
+
+Measured (coraine on one core, corDB, a 12 KiB pool, 16 connections, ABBA, perf stat on the broker): ~700
+instructions a request fewer (-0.9 %; perf counts a rep stosb as one instruction, so the stores saved are more),
+the cycles a request within the noise of the runs (retrieve -6 %, NGSIv2 retrieve and PATCH +-0).
+
+--- a/src/microhttpd/memorypool.c
++++ b/src/microhttpd/memorypool.c
+@@ -608,8 +608,7 @@
+                 ((pool->end - _MHD_RED_ZONE_SIZE) >= (old_offset + old_size)));
+     /* Try resizing in-place */
+     if (shrinking)
+-    {     /* Shrinking in-place, zero-out freed part */
+-      memset ((uint8_t *) old + new_size, 0, old_size - new_size);
++    {     /* Shrinking in-place; the freed part is not zeroed (see MHD_pool_reset) */
+       _MHD_POISON_MEMORY ((uint8_t *) old + new_size, old_size - new_size);
+     }
+     if (pool->pos ==
+@@ -654,8 +653,7 @@
+   {
+     /* Move data to new block, old block remains allocated */
+     memcpy (new_blc, old, old_size);
+-    /* Zero-out old block */
+-    memset (old, 0, old_size);
++    /* The old block is not zeroed (see MHD_pool_reset) */
+     _MHD_POISON_MEMORY (old, old_size);
+   }
+   return new_blc;
+@@ -696,10 +694,9 @@
+        legitimately start at pool->pos; only a normal block may not. */
+     mhd_assert ((block_offset >= pool->end) || \
+                 (block_offset != pool->pos) || (block_size == 0));
+-    /* Zero-out deallocated region */
++    /* The deallocated region is not zeroed (see MHD_pool_reset) */
+     if (0 != block_size)
+     {
+-      memset (block, 0, block_size);
+       _MHD_POISON_MEMORY (block, block_size);
+     }
+ #if ! defined(MHD_FAVOR_SMALL_CODE) && ! defined(MHD_ASAN_POISON_ACTIVE)
+@@ -822,42 +819,11 @@
+                keep,
+                copy_bytes);
+   }
+-  /* technically not needed, but safer to zero out */
+-  if (pool->size > copy_bytes)
+-  {
+-    size_t to_zero;   /** Size of area to zero-out */
+-
+-    to_zero = pool->size - copy_bytes;
+-    _MHD_UNPOISON_MEMORY (pool->memory + copy_bytes, to_zero);
+-#ifdef _WIN32
+-    if (pool->is_mmap)
+-    {
+-      size_t to_recommit;     /** Size of decommitted and re-committed area. */
+-      uint8_t *recommit_addr;
+-      /* Round down to page size */
+-      to_recommit = to_zero - to_zero % MHD_sys_page_size_;
+-      recommit_addr = pool->memory + pool->size - to_recommit;
+-
+-      /* De-committing and re-committing again clear memory and make
+-       * pages free / available for other needs until accessed. */
+-      if (VirtualFree (recommit_addr,
+-                       to_recommit,
+-                       MEM_DECOMMIT))
+-      {
+-        to_zero -= to_recommit;
+-
+-        if (recommit_addr != VirtualAlloc (recommit_addr,
+-                                           to_recommit,
+-                                           MEM_COMMIT,
+-                                           PAGE_READWRITE))
+-          abort ();      /* Serious error, must never happen */
+-      }
+-    }
+-#endif /* _WIN32 */
+-    memset (&pool->memory[copy_bytes],
+-            0,
+-            to_zero);
+-  }
++  /* Free pool memory is not zeroed: no allocation relies on it being zero
++     (MHD_pool_allocate() never zeroed, and every caller writes what it
++     reads), and a pool of up to 32 KiB comes from malloc() and starts with
++     whatever the heap held.  Zeroing the whole pool after every request
++     cost more than many a request did. */
+   pool->pos = ROUND_TO_ALIGN_PLUS_RED_ZONE (new_size);
+   /* The red zone is a gap kept *inside* the pool so that an overrun of the
+      block lands in poisoned bytes.  There is no room for it once the kept
