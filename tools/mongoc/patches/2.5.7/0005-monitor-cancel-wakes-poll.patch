@@ -1,0 +1,138 @@
+mongoc-monitor-cancel-wakes-poll - a cancel of an awaitable hello wakes the server monitor at once
+
+A pooled client's server monitor waits for the reply of an awaitable hello in poll() slices of
+MONGOC_TOPOLOGY_MIN_HEARTBEAT_FREQUENCY_MS (500 ms), checking for a cancel between slices. A cancel - at
+mongoc_client_pool_destroy() and on an application thread's network error - waits out the rest of the slice:
+0-500 ms, every time. Now the monitor thread publishes the socket it polls (under the monitor mutex) and
+mongoc_server_monitor_request_cancel() shuts it down (shutdown(), not close(): the monitor thread owns the socket),
+which wakes the poll. The cancel is checked before the poll's POLLHUP / error, so a cancelled poll takes the
+cancelled path as before (stream destroyed, heartbeat failed) - not the network-error one. A stream without a
+socket (a custom initiator's) keeps the slices.
+
+Measured: a broker (coraine, --database mongoc, MongoDB 9.0 replica set, localhost) from SIGTERM to exit
+43-444 ms -> 7-8 ms (10 stops each). Driver tests /server_monitor_thread/streaming/cancel 1.20 s -> 0.70 s,
+/moretocome/cancel 1.15 s -> 0.65 s; 155 server-monitor, SDAM, topology and monitoring tests the same with and
+without (126 pass, 22 skipped, 7 fail on both against a single-node replica set).
+
+diff --git a/src/libmongoc/src/mongoc/mongoc-server-monitor.c b/src/libmongoc/src/mongoc/mongoc-server-monitor.c
+index 7c680eb..7901670 100644
+--- a/src/libmongoc/src/mongoc/mongoc-server-monitor.c
++++ b/src/libmongoc/src/mongoc/mongoc-server-monitor.c
+@@ -21,8 +21,10 @@
+ #include <mongoc/mongoc-handshake-private.h>
+ #include <mongoc/mongoc-rpc-private.h>
+ #include <mongoc/mongoc-server-monitor-private.h>
++#include <mongoc/mongoc-socket-private.h>
+ #include <mongoc/mongoc-ssl-private.h>
+ #include <mongoc/mongoc-stream-private.h>
++#include <mongoc/mongoc-stream-socket.h>
+ #include <mongoc/mongoc-structured-log-private.h>
+ #include <mongoc/mongoc-topology-background-monitoring-private.h>
+ #include <mongoc/mongoc-topology-private.h>
+@@ -74,6 +76,9 @@ struct _mongoc_server_monitor_t {
+       thread_state_t state;
+       bool scan_requested;
+       bool cancel_requested;
++      /* The socket of an awaitable hello being polled for, NULL otherwise. A cancel request shuts it down, which
++       * wakes the poll at once instead of at the next monitor tick. */
++      mongoc_socket_t *poll_sock;
+    } shared;
+ 
+    /* Default time to sleep between hello checks (reduced when a scan is
+@@ -588,6 +593,22 @@ _server_monitor_poll_with_interrupt(mongoc_server_monitor_t *server_monitor,
+     * On every tick, check whether the awaitable hello was cancelled. */
+    const int32_t monitor_tick_ms = MONGOC_TOPOLOGY_MIN_HEARTBEAT_FREQUENCY_MS;
+    int64_t timeleft_ms;
++   mongoc_stream_t *root_stream = mongoc_stream_get_root_stream(server_monitor->stream);
++   bool ret_ok = false;
++
++   /* Let a cancel request wake the poll: publish the socket (a custom initiator's stream may have none). */
++   bson_mutex_lock(&server_monitor->shared.mutex);
++   *cancelled = server_monitor->shared.cancel_requested;
++   server_monitor->shared.cancel_requested = false;
++   if (!*cancelled && root_stream && root_stream->type == MONGOC_STREAM_SOCKET) {
++      server_monitor->shared.poll_sock = mongoc_stream_socket_get_socket((mongoc_stream_socket_t *)root_stream);
++   }
++   bson_mutex_unlock(&server_monitor->shared.mutex);
++
++   if (*cancelled) {
++      MONITOR_LOG(server_monitor, "polling cancelled");
++      return false;
++   }
+ 
+    while ((timeleft_ms = expire_at_ms - _now_ms()) > 0) {
+       ssize_t ret;
+@@ -600,18 +621,9 @@ _server_monitor_poll_with_interrupt(mongoc_server_monitor_t *server_monitor,
+ 
+       MONITOR_LOG(server_monitor, "polling for awaitable hello reply with timeleft_ms: %" PRId64, timeleft_ms);
+       ret = mongoc_stream_poll(poller, 1, (int32_t)BSON_MIN(timeleft_ms, monitor_tick_ms));
+-      if (ret == -1) {
+-         MONITOR_LOG(server_monitor, "mongoc_stream_poll error");
+-         _mongoc_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "poll error");
+-         return false;
+-      }
+-
+-      if (poller[0].revents & (POLLERR | POLLHUP)) {
+-         _mongoc_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "connection closed while polling");
+-         return false;
+-      }
+ 
+-      /* Check for cancellation. */
++      /* Check for cancellation first: a cancel shuts the socket down, so the poll then reports POLLHUP (or an error),
++       * which is the cancel, not a network error. */
+       bson_mutex_lock(&server_monitor->shared.mutex);
+       *cancelled = server_monitor->shared.cancel_requested;
+       server_monitor->shared.cancel_requested = false;
+@@ -619,16 +631,33 @@ _server_monitor_poll_with_interrupt(mongoc_server_monitor_t *server_monitor,
+ 
+       if (*cancelled) {
+          MONITOR_LOG(server_monitor, "polling cancelled");
+-         return false;
++         goto done;
++      }
++
++      if (ret == -1) {
++         MONITOR_LOG(server_monitor, "mongoc_stream_poll error");
++         _mongoc_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "poll error");
++         goto done;
++      }
++
++      if (poller[0].revents & (POLLERR | POLLHUP)) {
++         _mongoc_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "connection closed while polling");
++         goto done;
+       }
+ 
+       if (poller[0].revents & POLLIN) {
+          MONITOR_LOG(server_monitor, "mongoc_stream_poll ready to read");
+-         return true;
++         ret_ok = true;
++         goto done;
+       }
+    }
+    _mongoc_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "connection timeout while polling");
+-   return false;
++
++done:
++   bson_mutex_lock(&server_monitor->shared.mutex);
++   server_monitor->shared.poll_sock = NULL;
++   bson_mutex_unlock(&server_monitor->shared.mutex);
++   return ret_ok;
+ }
+ 
+ /* Calculate the timeout between the current time and an absolute expiration
+@@ -1138,6 +1167,15 @@ mongoc_server_monitor_request_cancel(mongoc_server_monitor_t *server_monitor)
+    bson_mutex_lock(&server_monitor->shared.mutex);
+    server_monitor->shared.cancel_requested = true;
+    mongoc_cond_signal(&server_monitor->shared.cond);
++   /* Wake an in-progress poll for an awaitable hello reply. Shut down, not closed: the monitor thread owns the
++    * socket and destroys it when it sees the cancel. */
++   if (server_monitor->shared.poll_sock) {
++#ifdef _WIN32
++      shutdown(server_monitor->shared.poll_sock->sd, SD_BOTH);
++#else
++      shutdown(server_monitor->shared.poll_sock->sd, SHUT_RDWR);
++#endif
++   }
+    bson_mutex_unlock(&server_monitor->shared.mutex);
+ }
+ 
