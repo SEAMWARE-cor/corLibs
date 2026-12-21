@@ -55,8 +55,21 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mhdBuild.XXXXXX")
 [ $KEEP = 1 ] || trap 'rm -rf "$WORK"' EXIT
 
+#
+# ftp.gnu.org first, then GNU's mirror redirector and kernel.org's GNU mirror: ftp.gnu.org alone has been down for
+# minutes at a time (the coraine nightly of 2026-12-21: six connect timeouts in a row). Any of them is as good as
+# the others - the SHA-256 below decides, not the host.
+#
 tarball="libmicrohttpd-$MHD_VERSION.tar.gz"
-curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "https://ftp.gnu.org/gnu/libmicrohttpd/$tarball" -o "$WORK/$tarball"
+fetched=0
+for base in https://ftp.gnu.org/gnu https://ftpmirror.gnu.org https://mirrors.kernel.org/gnu; do
+  if curl -fsSL --retry 2 --retry-delay 5 --connect-timeout 20 "$base/libmicrohttpd/$tarball" -o "$WORK/$tarball"; then
+    fetched=1
+    break
+  fi
+  echo "mhdBuild.sh: $base: no $tarball - the next host" >&2
+done
+[ $fetched = 1 ] || { echo "mhdBuild.sh: $tarball: no host gave it" >&2; exit 1; }
 
 have=$(sha256sum "$WORK/$tarball" | cut -d' ' -f1)
 if [ "$have" != "$want" ]; then
