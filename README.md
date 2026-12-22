@@ -32,6 +32,7 @@ them; it does not vendor them.
 ├── corDdsBridge  corModbusBridge  corMqttBridge  corCkanBridge  corAasBridge  ← bridge plugins built by the umbrella
 ├── corOpcuaBridge                                             ← bridge plugin cloned, not built by the umbrella
 ├── corCep                                                      ← the rule engine; the umbrella builds its plugin, cep.so (github.com/SEAMWARE)
+├── corNgsiV2                                                  ← the NGSIv2 API plugin, ngsiv2.so; cloned, not built by the umbrella
 ├── corTest                                                    ← test runner (github.com/SEAMWARE-cor)
 └── coraine                                                  ← the broker (links the above)
 ```
@@ -42,6 +43,8 @@ corHttp, because corRest links it on a `COR_HTTP_SERVER=builtin` build; corDB af
 where no coraine checkout sits beside it); corTools after the libraries, since its tools link the whole stack; the bridge
 plugins last - corDdsBridge is skipped, with the reason, where the DDS Enabler is not installed. corOpcuaBridge
 is cloned by `bootstrap.sh` but not built here (it needs open62541): coraine's `coraine-build --bridges opcua` builds it.
+corNgsiV2 (`--apiPlugins ngsiv2`) is cloned but not built here either: it compiles against coraine's own headers
+(`src/lib`, the API plugin interface stamp), so it is built after the broker - coraine's `docker/Dockerfile` does that for the image.
 corCep is built last, and only its plugin: `make plugin-install` there puts `cep.so` (`coraine --bridges cep`) beside the
 bridges - it links no cor-lib, it uses coraine's, so it is built against this very checkout of them. Optional too: no
 clone, no plugin. It is SEAMWARE's (`bootstrap.sh`: `repo:host:ref:org`), not SEAMWARE-cor's.

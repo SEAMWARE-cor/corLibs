@@ -76,6 +76,7 @@ REPOS=(
   "corDB:github:main"
   "corTools:github:main"
   "corTest:github:main"
+  "corNgsiV2:github:main"
   "corCep:github:main:SEAMWARE"
 )
 
