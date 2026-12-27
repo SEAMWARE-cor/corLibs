@@ -66,6 +66,7 @@ REPOS=(
   "corDdsBridge:github:main"
   "corModbusBridge:github:main"
   "corMqttBridge:github:main"
+  "corKafkaBridge:github:main"
   "corCkanBridge:github:main"
   "corOpcuaBridge:github:main"
   "corAasBridge:github:main"
