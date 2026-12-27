@@ -46,7 +46,8 @@ ROOT ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 #
 # corModbusBridge is a bridge plugin too, and sits beside it at the end - but
 # needs nothing beyond libc, so it is always built. corMqttBridge likewise, with
-# libmosquitto, which the broker itself linked until MQTT became mqtt.so; corCkanBridge
+# libmosquitto, which the broker itself linked until MQTT became mqtt.so; corKafkaBridge
+# with librdkafka (it skips itself, with the reason, where the headers are not installed); corCkanBridge
 # (libc only) and corAasBridge (OpenSSL, which the broker links too) as well.
 # corOpcuaBridge is not here: it links open62541, which no distribution before Ubuntu 26.04 /
 # Debian 13 packages - coraine-build --bridges opcua builds it where the library is.
@@ -56,7 +57,7 @@ ROOT ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 # --bridges names). The libraries above are not optional: a missing one still fails the build.
 #
 COR_LIB_DIRS    = corBase corLog corAlloc corArgs corHash corTree corJson corProm corHttp corBridge corRest corJsonld corPlugin corNgsild corDB corTools
-COR_BRIDGE_DIRS = corDdsBridge corModbusBridge corMqttBridge corCkanBridge corAasBridge
+COR_BRIDGE_DIRS = corDdsBridge corModbusBridge corMqttBridge corKafkaBridge corCkanBridge corAasBridge
 COR_BRIDGES_HERE   = $(foreach d,$(COR_BRIDGE_DIRS),$(if $(wildcard $(ROOT)/$(d)/makefile),$(d)))
 COR_BRIDGES_ABSENT = $(filter-out $(COR_BRIDGES_HERE),$(COR_BRIDGE_DIRS))
 ifneq ($(strip $(COR_BRIDGES_ABSENT)),)

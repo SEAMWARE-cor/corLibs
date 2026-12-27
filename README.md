@@ -29,7 +29,7 @@ them; it does not vendor them.
 ├── corHttp  corBridge  corRest  corJsonld  corPlugin  corNgsild
 ├── corDB                                                      ← the in-process database (plugins)
 ├── corTools                                                   ← corRequest, corTestClient, corMongoDrop (github.com/SEAMWARE-cor)
-├── corDdsBridge  corModbusBridge  corMqttBridge  corCkanBridge  corAasBridge  ← bridge plugins built by the umbrella
+├── corDdsBridge  corModbusBridge  corMqttBridge  corKafkaBridge  corCkanBridge  corAasBridge  ← bridge plugins built by the umbrella
 ├── corOpcuaBridge                                             ← bridge plugin cloned, not built by the umbrella
 ├── corCep                                                      ← the rule engine; the umbrella builds its plugin, cep.so (github.com/SEAMWARE)
 ├── corNgsiV2                                                  ← the NGSIv2 API plugin, ngsiv2.so; cloned, not built by the umbrella
@@ -37,7 +37,7 @@ them; it does not vendor them.
 └── coraine                                                  ← the broker (links the above)
 ```
 
-Build order respects dependencies (`COR_DIRS` in the makefile: `corBase corLog corAlloc corArgs corHash corTree corJson corProm corHttp corBridge corRest corJsonld corPlugin corNgsild corDB corTools corDdsBridge corModbusBridge corMqttBridge corCkanBridge corAasBridge`) -
+Build order respects dependencies (`COR_DIRS` in the makefile: `corBase corLog corAlloc corArgs corHash corTree corJson corProm corHttp corBridge corRest corJsonld corPlugin corNgsild corDB corTools corDdsBridge corModbusBridge corMqttBridge corKafkaBridge corCkanBridge corAasBridge`) -
 corBase first, since it needs nothing; then the log, allocator, command-line, hash, tree, JSON and metrics libraries; then
 corHttp, because corRest links it on a `COR_HTTP_SERVER=builtin` build; corDB after corNgsild (it is skipped, with the reason,
 where no coraine checkout sits beside it); corTools after the libraries, since its tools link the whole stack; the bridge
@@ -76,6 +76,7 @@ Each library has its own README (linked below — the repo landing page renders 
 - [corDdsBridge](https://github.com/SEAMWARE-cor/corDdsBridge) — DDS (and ROS 2) bridge, `dds.so`
 - [corModbusBridge](https://github.com/SEAMWARE-cor/corModbusBridge) — Modbus bridge, `modbus.so`
 - [corMqttBridge](https://github.com/SEAMWARE-cor/corMqttBridge) — MQTT bridge, `mqtt.so`
+- [corKafkaBridge](https://github.com/SEAMWARE-cor/corKafkaBridge) — Kafka bridge: notifications to topics, `kafka.so`, librdkafka (skipped where it is not installed)
 - [corCkanBridge](https://github.com/SEAMWARE-cor/corCkanBridge) — CKAN open-data bridge, `ckan.so`
 - [corOpcuaBridge](https://github.com/SEAMWARE-cor/corOpcuaBridge) — OPC UA bridge, open62541 (not built by the umbrella)
 - [corAasBridge](https://github.com/SEAMWARE-cor/corAasBridge) — Asset Administration Shell bridge, `aas.so`, OpenSSL; a prototype
